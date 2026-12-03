@@ -6,6 +6,7 @@ on:
     - cron: '*/15 * * * *'
   workflow_dispatch:
 permissions:
+  actions: read
   contents: read
   pages: write
   id-token: write
@@ -33,13 +34,51 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
+        id: pages-artifact
         if: github.event_name != 'schedule' || steps.github-data.outputs.changed == 'true'
         with:
           path: dist
           name: github-pages-${{ github.run_attempt }}
+      - name: Aguardar o pacote ficar disponível para publicação
+        uses: actions/github-script@v8
+        if: steps.pages-artifact.outputs.artifact_id != ''
+        timeout-minutes: 4
+        env:
+          PAGES_ARTIFACT_ID: ${{ steps.pages-artifact.outputs.artifact_id }}
+          PAGES_ARTIFACT_NAME: github-pages-${{ github.run_attempt }}
+        with:
+          retries: 3
+          script: |
+            const artifactId = process.env.PAGES_ARTIFACT_ID;
+            const artifactName = process.env.PAGES_ARTIFACT_NAME;
+            // O envio pode terminar antes de o pacote aparecer na consulta do GitHub.
+            for (let attempt = 1; attempt <= 6; attempt++) {
+              const { data } = await github.rest.actions.listWorkflowRunArtifacts({
+                ...context.repo,
+                run_id: context.runId,
+                name: artifactName,
+                per_page: 100,
+              });
+              const ready = data.artifacts.some(artifact =>
+                String(artifact.id) === artifactId &&
+                artifact.name === artifactName &&
+                !artifact.expired &&
+                artifact.size_in_bytes > 0
+              );
+              if (ready) {
+                core.info('Pacote confirmado. Iniciando publicação.');
+                await new Promise(resolve => setTimeout(resolve, 2000));
+                return;
+              }
+              if (attempt < 6) {
+                core.info(`Pacote ainda não visível. Nova consulta (${attempt}/6).`);
+                await new Promise(resolve => setTimeout(resolve, attempt * 5000));
+              }
+            }
+            throw new Error('O pacote enviado não ficou disponível no GitHub. A publicação foi interrompida.');
       - name: Deploy
         id: deployment
-        if: github.event_name != 'schedule' || steps.github-data.outputs.changed == 'true'
+        if: steps.pages-artifact.outputs.artifact_id != ''
         continue-on-error: true
         uses: actions/deploy-pages@v4
         with:
