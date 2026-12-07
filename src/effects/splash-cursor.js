@@ -1095,9 +1095,7 @@ let effect = null;
 scope.onCleanup(() => { effect?.destroy(); effect = null; });
 let unavailable = false;
 let interacting = false;
-let scrolling = false;
 let idleTimer = 0;
-let scrollTimer = 0;
 let smokeTop = 0;
 let smokeBottom = 0;
 function insideSmokeArea(y) {
@@ -1112,7 +1110,7 @@ function syncEffect() {
   // and About are both visible. Hide and pause it once both sections leave view.
   const clip = `inset(${smokeTop}px 0 ${height - smokeBottom}px 0)`;
   if (canvas.style.clipPath !== clip) canvas.style.clipPath = clip;
-  const shouldRun = inSection && interacting && !scrolling && !document.hidden && !reducedMotion.matches && !unavailable;
+  const shouldRun = inSection && interacting && !document.hidden && !reducedMotion.matches && !unavailable;
   canvas.hidden = !shouldRun;
   if (shouldRun && !effect) {
     try { effect = createSplash(canvas, window); } catch { effect = null; }
@@ -1120,22 +1118,20 @@ function syncEffect() {
   }
   if (shouldRun) effect?.resume(); else effect?.pause();
 }
-function activateEffect(event) {
-  if (!event.isPrimary || scrolling || reducedMotion.matches || unavailable || document.hidden) return;
-  if (!insideSmokeArea(event.clientY) || event.clientX < 0 || event.clientX > window.innerWidth) return;
+function resetIdleTimer() {
   clearTimeout(idleTimer);
   idleTimer = setTimeout(() => { interacting = false; syncEffect(); }, 1400);
+}
+function activateEffect(event) {
+  if (!event.isPrimary || reducedMotion.matches || unavailable || document.hidden) return;
+  if (!insideSmokeArea(event.clientY) || event.clientX < 0 || event.clientX > window.innerWidth) return;
+  resetIdleTimer();
   if (!interacting) { interacting = true; syncEffect(); }
 }
 function handleScroll() {
-  // Let native scrolling run without the full-screen fluid simulation competing
-  // for frames. A new pointer interaction resumes the effect after scrolling.
-  scrolling = true;
-  interacting = false;
-  clearTimeout(idleTimer);
-  clearTimeout(scrollTimer);
+  // Scrolling updates the section clip without hiding an active simulation.
+  if (interacting) resetIdleTimer();
   syncEffect();
-  scrollTimer = setTimeout(() => { scrolling = false; syncEffect(); }, 160);
 }
 syncEffect();
 scope.listen(window, 'pointermove', activateEffect, { passive: true, capture: true });
@@ -1157,8 +1153,7 @@ scope.listen(canvas, 'webglcontextlost', () => {
 // Release GPU resources on navigation; restore after a back/forward cache return.
 scope.listen(window, 'pagehide', () => {
   clearTimeout(idleTimer);
-  clearTimeout(scrollTimer);
-  interacting = scrolling = false;
+  interacting = false;
   effect?.destroy(); effect = null;
 });
 scope.listen(window, 'pageshow', syncEffect);
